@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sine qua non en Rust</title>
-<meta name="description" content="Traceur de courbes pour l'enseignement des mathématiques, réécrit de zéro en Rust. Fonctions, courbes paramétrées et polaires, export SVG et PNG.">
+<meta name="description" content="Traceur de courbes pour l'enseignement des mathématiques, réécrit de zéro en Rust. Fonctions, courbes paramétrées et polaires, statistiques, probabilités, suites et schémas, export SVG, PNG et PDF.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -100,8 +100,10 @@
       <table class="syntax">
         <thead><tr><th scope="col">Pour</th><th scope="col">Écrire</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Opérations</th><td><code>+ - * / ^</code></td></tr>
-          <tr><th scope="row">Fonctions</th><td><code>sin cos tan exp ln log sqrt abs</code></td></tr>
+          <tr><th scope="row">Opérations</th><td><code>+ - * / ^ !</code></td></tr>
+          <tr><th scope="row">Fonctions</th><td><code>sin cos tan exp ln log racine abs ch sh th</code></td></tr>
+          <tr><th scope="row">Sans parenthèses</th><td><code>2 sin x</code></td></tr>
+          <tr><th scope="row">Intervalle</th><td><code>(3/(x-1))(x&gt;=2)</code></td></tr>
           <tr><th scope="row">Constantes</th><td><code>pi π e</code></td></tr>
           <tr><th scope="row">Variables</th><td><code>x t theta θ</code></td></tr>
           <tr><th scope="row">Produit implicite</th><td><code>2x 3sin(2x)</code></td></tr>
@@ -119,17 +121,23 @@
   <div class="container">
     <div class="split-head">
       <h2 id="route-h">Un module par version.</h2>
-      <p class="lead">La parité, option par option, avec le Sine qua non 2.9.4 d’origine.</p>
+      <p class="lead">La parité, option par option, avec le Sine qua non 2.9.4 d’origine. Vingt versions publiées.</p>
     </div>
     <table class="roadmap">
       <thead><tr><th scope="col">Version</th><th scope="col">Module</th><th scope="col">Publication</th></tr></thead>
       <tbody>
         <tr><td class="num">v0.1</td><th scope="row">Courbes, axes, grille 5 × 5 mm, export SVG et PNG</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.1.0"><time datetime="2026-10-28">28 oct. 2026</time></a></td></tr>
-        <tr class="is-current"><td class="num">v0.2</td><th scope="row">Points, tangentes, intégrales hachurées, interface bilingue</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.2.0"><time datetime="2026-10-28">28 oct. 2026</time></a></td></tr>
-        <tr><td class="num">v0.3</td><th scope="row">Tableau de variations automatique</th><td>En cours</td></tr>
-        <tr><td class="num"></td><th scope="row">Statistiques : séries, histogramme, boîte à moustaches</th><td>Prévu</td></tr>
-        <tr><td class="num"></td><th scope="row">Probabilités : arbres pondérés, lois binomiale et normale</th><td>Prévu</td></tr>
-        <tr><td class="num"></td><th scope="row">Suites numériques, extremums et zéros</th><td>Prévu</td></tr>
+        <tr><td class="num">v0.2</td><th scope="row">Points, tangentes, intégrales hachurées, interface bilingue</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.2.0"><time datetime="2026-10-28">28 oct. 2026</time></a></td></tr>
+        <tr><td class="num">v0.3</td><th scope="row">Tableaux de signes et de variations</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.3.0"><time datetime="2026-10-30">30 oct. 2026</time></a></td></tr>
+        <tr><td class="num">v0.4</td><th scope="row">Statistiques à une variable : histogramme, boîte, droite de Henry</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.4.0"><time datetime="2026-11-01">1 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v0.5</td><th scope="row">Lois de probabilité : normale, binomiale, Poisson, exponentielle</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.5.0"><time datetime="2026-11-02">2 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v0.7</td><th scope="row">Suites numériques, en escalier et en toile d’araignée</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.7.0"><time datetime="2026-11-03">3 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v0.8</td><th scope="row">Statistiques à deux variables et huit régressions</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.8.0"><time datetime="2026-11-03">3 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v0.9</td><th scope="row">Arbres de probabilités</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v0.9.0"><time datetime="2026-11-03">3 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v1.0</td><th scope="row">Simulations statistiques, fluctuation à 95 %</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v1.0.0"><time datetime="2026-11-04">4 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v1.4</td><th scope="row">Solveur, extremums, table de valeurs, exports BMP, GIF, EPS et PDF</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v1.4.0"><time datetime="2026-11-04">4 nov. 2026</time></a></td></tr>
+        <tr><td class="num">v1.6</td><th scope="row">Objets du Schéma, coniques, dérivée et primitive, inéquations</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v1.6.0"><time datetime="2026-11-09">9 nov. 2026</time></a></td></tr>
+        <tr class="is-current"><td class="num">v1.9</td><th scope="row">Familles fp(x), syntaxe complète du manuel, fonctions f1 à f10</th><td><a href="https://github.com/devfrp/sinequanon/releases/tag/v1.9.0"><time datetime="2026-11-18">18 nov. 2026</time></a></td></tr>
       </tbody>
     </table>
   </div>
