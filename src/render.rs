@@ -1,6 +1,6 @@
 //! Rendus d'export : SVG vectoriel (mm, imprimable 1:1) et PNG raster.
 
-use crate::annot::AnnotDraw;
+use crate::annot::{self, AnnotDraw};
 use crate::curve::{Curve, Trace};
 use crate::droite::{self, DroiteEq};
 use crate::grid::{Page, PAS_MM};
@@ -79,6 +79,46 @@ fn svg_dashed_line(s: &mut String, x0: f64, y0: f64, x1: f64, y1: f64, stroke: &
             stroke,
             width,
         );
+    }
+}
+
+/// Double flèche tangente : hampe en tirets, pointes pleines.
+fn svg_fleche_double(s: &mut String, fl: annot::FlecheAnnot, stroke: &str) {
+    let (dx, dy) = (fl.x1 - fl.x0, fl.y1 - fl.y0);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-9 {
+        return;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let (a, b) = (
+        (fl.x0 + ux * fl.tete, fl.y0 + uy * fl.tete),
+        (fl.x1 - ux * fl.tete, fl.y1 - uy * fl.tete),
+    );
+    // hampe entre les deux pointes, en tirets
+    s.push_str(&format!(
+        "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{stroke}\" stroke-width=\"{}\" stroke-dasharray=\"2.2 1.4\"/>\n",
+        f(a.0),
+        f(a.1),
+        f(b.0),
+        f(b.1),
+        annot::FLECHE_EPAISSEUR
+    ));
+    let ang = 25.0f64.to_radians();
+    for (bx, by, vx, vy) in [(fl.x0, fl.y0, ux, uy), (fl.x1, fl.y1, -ux, -uy)] {
+        for sg in [1.0f64, -1.0] {
+            let (c, sn) = (ang.cos(), ang.sin() * sg);
+            let rx = vx * c - vy * sn;
+            let ry = vx * sn + vy * c;
+            svg_line(
+                s,
+                bx,
+                by,
+                bx + rx * fl.tete,
+                by + ry * fl.tete,
+                stroke,
+                annot::FLECHE_EPAISSEUR,
+            );
+        }
     }
 }
 
@@ -455,6 +495,80 @@ pub fn svg(
                     f(mm.1)
                 ));
                 svg_text(&mut s, mm.0 + 1.4, mm.1 - 1.4, label, &stroke, "start");
+            }
+            AnnotDraw::PointParticulier {
+                couleur,
+                cotes,
+                tangente,
+                normale,
+                fleche,
+                nom,
+                ..
+            } => {
+                let stroke = hex(*couleur);
+                // cotes en tirets jusqu'aux axes
+                for seg in cotes {
+                    s.push_str(&format!(
+                        "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{stroke}\" stroke-width=\"{}\" stroke-dasharray=\"1.8 1.2\"/>\n",
+                        f(seg.x0),
+                        f(seg.y0),
+                        f(seg.x1),
+                        f(seg.y1),
+                        annot::COTE_EPAISSEUR
+                    ));
+                }
+                if let Some(seg) = tangente {
+                    svg_line(
+                        &mut s,
+                        seg.x0,
+                        seg.y0,
+                        seg.x1,
+                        seg.y1,
+                        &stroke,
+                        annot::TANGENTE_EPAISSEUR,
+                    );
+                }
+                if let Some(seg) = normale {
+                    svg_line(
+                        &mut s,
+                        seg.x0,
+                        seg.y0,
+                        seg.x1,
+                        seg.y1,
+                        &stroke,
+                        annot::TANGENTE_EPAISSEUR,
+                    );
+                }
+                if let Some(fl) = fleche {
+                    svg_fleche_double(&mut s, *fl, &stroke);
+                }
+                if let Some(txt) = nom {
+                    let fam = match txt.famille {
+                        annot::PoliceFamille::Serif => "DejaVu Serif, serif",
+                        annot::PoliceFamille::Sans => "DejaVu Sans, sans-serif",
+                        annot::PoliceFamille::Mono => "DejaVu Sans Mono, monospace",
+                    };
+                    let mut style = String::new();
+                    if txt.gras {
+                        style.push_str(" font-weight=\"bold\"");
+                    }
+                    if txt.italique {
+                        style.push_str(" font-style=\"italic\"");
+                    }
+                    let ancre = match txt.ancre {
+                        annot::Ancre::Start => "start",
+                        annot::Ancre::Middle => "middle",
+                        annot::Ancre::End => "end",
+                    };
+                    s.push_str(&format!(
+                        "<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"{fam}\"{style} fill=\"{}\" text-anchor=\"{ancre}\">{}</text>\n",
+                        f(txt.mm.0),
+                        f(txt.mm.1),
+                        fmt_num(txt.taille),
+                        hex(txt.couleur),
+                        xml_escape(&txt.txt)
+                    ));
+                }
             }
             AnnotDraw::Tangente {
                 x0,
@@ -1050,6 +1164,88 @@ fn draw_droites_raster(r: &mut Raster, page: &Page, droites: &[DroiteEq], ppm: f
     }
 }
 
+/// Trait en tirets avec motif exprimé en millimètres, pour que le
+/// raster et le SVG des points particuliers coïncident.
+#[allow(clippy::too_many_arguments)]
+fn raster_tirets(
+    r: &mut Raster,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    c: [u8; 4],
+    thickness: f64,
+    tiret_mm: f64,
+    trou_mm: f64,
+    ppm: f64,
+) {
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-9 {
+        return;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let plein = (tiret_mm * ppm).max(1.0);
+    let pas = ((tiret_mm + trou_mm) * ppm).max(plein + 1.0);
+    let mut t = 0.0;
+    while t < len {
+        let t2 = (t + plein).min(len);
+        r.line(
+            x0 + ux * t,
+            y0 + uy * t,
+            x0 + ux * t2,
+            y0 + uy * t2,
+            c,
+            thickness,
+        );
+        t += pas;
+    }
+}
+
+/// Double flèche tangente dans un raster : hampe en tirets, pointes
+/// pleines (mêmes proportions que le SVG).
+fn raster_fleche_double(r: &mut Raster, fl: annot::FlecheAnnot, ppm: f64, c: [u8; 4]) {
+    let (dx, dy) = (fl.x1 - fl.x0, fl.y1 - fl.y0);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-9 {
+        return;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let th = (annot::FLECHE_EPAISSEUR * ppm).clamp(1.0, 6.0);
+    let (a, b) = (
+        (fl.x0 + ux * fl.tete, fl.y0 + uy * fl.tete),
+        (fl.x1 - ux * fl.tete, fl.y1 - uy * fl.tete),
+    );
+    raster_tirets(
+        r,
+        a.0 * ppm,
+        a.1 * ppm,
+        b.0 * ppm,
+        b.1 * ppm,
+        c,
+        th,
+        2.2,
+        1.4,
+        ppm,
+    );
+    let ang = 25.0f64.to_radians();
+    for (bx, by, vx, vy) in [(fl.x0, fl.y0, ux, uy), (fl.x1, fl.y1, -ux, -uy)] {
+        for sg in [1.0f64, -1.0] {
+            let (co, sn) = (ang.cos(), ang.sin() * sg);
+            let rx = vx * co - vy * sn;
+            let ry = vx * sn + vy * co;
+            r.line(
+                bx * ppm,
+                by * ppm,
+                (bx + rx * fl.tete) * ppm,
+                (by + ry * fl.tete) * ppm,
+                c,
+                th,
+            );
+        }
+    }
+}
+
 fn draw_annots_raster(r: &mut Raster, annots: &[AnnotDraw], ppm: f64) {
     // aires hachurées d'abord
     for a in annots {
@@ -1132,6 +1328,70 @@ fn draw_annots_raster(r: &mut Raster, annots: &[AnnotDraw], ppm: f64) {
                     rad * 0.55,
                     [color[0], color[1], color[2], 255],
                 );
+            }
+            AnnotDraw::PointParticulier {
+                couleur,
+                cotes,
+                tangente,
+                normale,
+                fleche,
+                nom,
+                ..
+            } => {
+                let c4 = [couleur[0], couleur[1], couleur[2], 255];
+                let th_cote = (annot::COTE_EPAISSEUR * ppm).clamp(1.0, 5.0);
+                for seg in cotes {
+                    raster_tirets(
+                        r,
+                        seg.x0 * ppm,
+                        seg.y0 * ppm,
+                        seg.x1 * ppm,
+                        seg.y1 * ppm,
+                        c4,
+                        th_cote,
+                        1.8,
+                        1.2,
+                        ppm,
+                    );
+                }
+                let th = (annot::TANGENTE_EPAISSEUR * ppm).clamp(1.0, 4.0);
+                for seg in tangente.iter().chain(normale.iter()) {
+                    r.line(
+                        seg.x0 * ppm,
+                        seg.y0 * ppm,
+                        seg.x1 * ppm,
+                        seg.y1 * ppm,
+                        c4,
+                        th,
+                    );
+                }
+                if let Some(fl) = fleche {
+                    raster_fleche_double(r, *fl, ppm, c4);
+                }
+                if let Some(txt) = nom {
+                    // la casse du bitmap vaut size_px : 0,72 × la taille
+                    // de police pour coïncider avec la casse du SVG
+                    let size_px = (txt.taille * ppm * 0.72).max(4.0);
+                    let largeur = png::texte_largeur_px(&txt.txt, size_px);
+                    let x = match txt.ancre {
+                        annot::Ancre::Start => txt.mm.0 * ppm,
+                        annot::Ancre::Middle => txt.mm.0 * ppm - largeur / 2.0,
+                        annot::Ancre::End => txt.mm.0 * ppm - largeur,
+                    };
+                    let y = txt.mm.1 * ppm;
+                    let c = [txt.couleur[0], txt.couleur[1], txt.couleur[2], 255];
+                    r.draw_text(x, y, &txt.txt, size_px, c, txt.italique);
+                    if txt.gras {
+                        r.draw_text(
+                            x + (size_px / 12.0).max(1.0),
+                            y,
+                            &txt.txt,
+                            size_px,
+                            c,
+                            txt.italique,
+                        );
+                    }
+                }
             }
             AnnotDraw::Integrale { .. } => {}
         }
@@ -1821,7 +2081,7 @@ mod tests {
         let annots = draw_list(
             &p,
             std::slice::from_ref(&c),
-            &[PointAnnot { curve: 0, x: 1.0 }],
+            &[PointAnnot::simple(0, 1.0)],
             &[TangenteAnnot { curve: 0, x: 2.0 }],
             &[],
         );
@@ -1891,7 +2151,7 @@ mod tests {
         let annots = draw_list(
             &p,
             std::slice::from_ref(&c),
-            &[PointAnnot { curve: 0, x: 1.0 }],
+            &[PointAnnot::simple(0, 1.0)],
             &[TangenteAnnot { curve: 0, x: 1.5 }],
             &[IntegraleAnnot {
                 curve: 0,
@@ -1920,6 +2180,82 @@ mod tests {
             &[],
             &[],
             2.0,
+            &path,
+        )
+        .unwrap();
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(
+            &data[..8],
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn svg_et_raster_point_particulier() {
+        use crate::annot::{PoliceFamille, PositionNom};
+        let p = Page::default();
+        let c = Curve::fonction("x^2-2", [0, 0, 204]);
+        let polys = sample_curve(&c, &p, 400, 400).unwrap();
+        let trace = Trace::simple(polys);
+        let mut pt = PointAnnot::particulier(0, 1.0);
+        {
+            let s = pt.style.as_mut().unwrap();
+            s.abscisse = "1".into();
+            s.nom = "A".into();
+            s.position = PositionNom::BasDroite;
+            s.police.famille = PoliceFamille::Serif;
+            s.tangente = true;
+            s.normale = true;
+            s.double_fleche = true;
+            s.couleur = [128, 0, 0];
+        }
+        let annots = draw_list(&p, std::slice::from_ref(&c), &[pt], &[], &[]);
+        let s = svg(
+            &p,
+            &[(c.clone(), trace.clone())],
+            &[],
+            &[],
+            &annots,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
+        // cotes en tirets, tangente et normale en trait plein, nom en
+        // serif italique noir, décorations bordeaux
+        assert!(s.contains("stroke-dasharray=\"1.8 1.2\""), "{s}");
+        assert!(s.contains("font-family=\"DejaVu Serif, serif\""), "{s}");
+        assert!(s.contains(">A</text>"), "{s}");
+        assert!(s.matches("#800000").count() >= 6, "{s}");
+        assert!(s.contains("stroke-width=\"0.3\""), "{s}");
+
+        let dir = std::env::temp_dir().join("sqn-test-svg");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test-point-particulier.png");
+        write_png_file(
+            &p,
+            &[(c, trace)],
+            &[],
+            &[],
+            &annots,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            3.0,
             &path,
         )
         .unwrap();

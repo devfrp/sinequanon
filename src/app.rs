@@ -65,6 +65,8 @@ pub struct SqApp {
     pub lang: Lang,
     /// points placés sur les courbes
     pub points: Vec<PointAnnot>,
+    /// fenêtre « Caractéristiques du point » ouverte : index du point
+    pub point_edit: Option<usize>,
     /// tangentes (fonctions)
     pub tangentes: Vec<TangenteAnnot>,
     /// intégrales hachurées (fonctions)
@@ -252,6 +254,7 @@ impl SqApp {
             selected,
             lang,
             points,
+            point_edit: None,
             tangentes,
             integrales,
             zoom: 1.0,
@@ -1184,36 +1187,90 @@ impl SqApp {
         let nc = self.curves.len().saturating_sub(1) as i64;
 
         // --- points ---
+        let curve_sel = self.selected.unwrap_or(0);
+        let nb_points = annot::points_sur_courbe(&self.points, curve_sel);
+        let peut_ajouter = !self.curves.is_empty() && nb_points < annot::MAX_POINTS_PAR_COURBE;
         ui.horizontal(|ui| {
             ui.label(RichText::new(t.points).strong().small());
-            if !self.curves.is_empty() && ui.small_button(t.aj_point).clicked() {
-                self.points.push(PointAnnot {
-                    curve: self.selected.unwrap_or(0),
-                    x: 1.0,
-                });
+            let rep = ui.add_enabled(peut_ajouter, egui::Button::new(t.aj_point).small());
+            if rep.clicked() {
+                let mut p = PointAnnot::particulier(curve_sel, 1.0);
+                if let Some(s) = p.style.as_mut() {
+                    s.abscisse = "1".into();
+                }
+                self.points.push(p);
+                self.point_edit = Some(self.points.len() - 1);
                 self.dirty = true;
             }
+            if !peut_ajouter {
+                rep.on_hover_text(t.pt_max);
+            }
+            if !self.curves.is_empty() {
+                ui.small(format!("{nb_points}/{}", annot::MAX_POINTS_PAR_COURBE));
+            }
         });
+        // nombre de points par courbe, pour refuser de dépasser la limite
+        // de 10 points (man. p. 82) lors d'un changement de courbe
+        let compte: Vec<usize> = (0..self.curves.len().max(1))
+            .map(|k| annot::points_sur_courbe(&self.points, k))
+            .collect();
         let mut del_point: Option<usize> = None;
+        let mut open_point: Option<usize> = None;
         for i in 0..self.points.len() {
             let p = &mut self.points[i];
             ui.horizontal(|ui| {
                 ui.label(t.courbe);
-                ui.add(DragValue::new(&mut p.curve).range(0..=nc.max(0)));
+                let ancienne = p.curve;
+                let rep = ui.add(DragValue::new(&mut p.curve).range(0..=nc.max(0)));
+                if rep.changed() {
+                    let c = p.curve;
+                    if c != ancienne
+                        && compte.get(c).copied().unwrap_or(0) >= annot::MAX_POINTS_PAR_COURBE
+                    {
+                        p.curve = ancienne;
+                    } else {
+                        self.dirty = true;
+                    }
+                }
                 ui.label("x");
                 if ui.add(DragValue::new(&mut p.x).speed(0.1)).changed() {
+                    if let Some(s) = p.style.as_mut() {
+                        s.abscisse = format!("{}", p.x);
+                    }
                     self.dirty = true;
+                }
+                if let Some(style) = &p.style {
+                    if !style.nom.trim().is_empty() {
+                        ui.small(RichText::new(format!("« {} »", style.nom)).strong());
+                    }
                 }
                 if let Some((ux, uy)) = annot::point_value(&self.curves, p) {
                     ui.small(format!("({ux:.3} ; {uy:.3})"));
+                }
+                if ui.small_button(t.pt_options).clicked() {
+                    let mut st = p.style.take().unwrap_or_default();
+                    if st.abscisse.trim().is_empty() {
+                        st.abscisse = format!("{}", p.x);
+                    }
+                    p.style = Some(st);
+                    open_point = Some(i);
+                    self.dirty = true;
                 }
                 if ui.small_button("✕").clicked() {
                     del_point = Some(i);
                 }
             });
         }
+        if let Some(i) = open_point {
+            self.point_edit = Some(i);
+        }
         if let Some(i) = del_point {
             self.points.remove(i);
+            match self.point_edit {
+                Some(j) if j == i => self.point_edit = None,
+                Some(j) if j > i => self.point_edit = Some(j - 1),
+                _ => {}
+            }
             self.dirty = true;
         }
 
@@ -2570,14 +2627,14 @@ impl SqApp {
                     self.points.retain(|p| !old.contains(p));
                     if self.calc_marquer {
                         for &(x, _) in &self.calc_solutions {
-                            let m = PointAnnot { curve: idx1, x };
-                            self.solve_marques.push(m);
+                            let m = PointAnnot::simple(idx1, x);
+                            self.solve_marques.push(m.clone());
                             self.points.push(m);
                         }
                         for &(x, _, _) in &self.calc_extrema {
-                            let m = PointAnnot { curve: idx1, x };
+                            let m = PointAnnot::simple(idx1, x);
                             if !self.solve_marques.contains(&m) {
-                                self.solve_marques.push(m);
+                                self.solve_marques.push(m.clone());
                                 self.points.push(m);
                             }
                         }
@@ -2991,6 +3048,234 @@ impl SqApp {
         self.calc_solutions.clear();
         self.calc_extrema.clear();
         self.dirty = true;
+    }
+
+    /// Fenêtre « Caractéristiques du point » (man. p. 82-84) : abscisse,
+    /// nom (3 caractères), police, position, 16 couleurs, cotes,
+    /// tangente, normale et double flèche tangente.
+    fn fenetre_point(&mut self, ctx: &egui::Context) {
+        let t = i18n::table(self.lang);
+        let Some(idx) = self.point_edit else {
+            return;
+        };
+        if idx >= self.points.len() {
+            self.point_edit = None;
+            return;
+        }
+        let labels = self.labels_courbes();
+        let compte: Vec<usize> = (0..self.curves.len().max(1))
+            .map(|k| annot::points_sur_courbe(&self.points, k))
+            .collect();
+        let mut ouverte = true;
+        let mut fermer = false;
+        let mut limite = false;
+        egui::Window::new(t.pt_carac)
+            .open(&mut ouverte)
+            .resizable(false)
+            .show(ctx, |ui| {
+                let p = &mut self.points[idx];
+                if p.style.is_none() {
+                    p.style = Some(annot::StylePoint::default());
+                }
+                if p.style.as_ref().unwrap().abscisse.trim().is_empty() {
+                    p.style.as_mut().unwrap().abscisse = format!("{}", p.x);
+                }
+                let s = p.style.as_mut().unwrap();
+                let mut maj = false;
+
+                ui.horizontal(|ui| {
+                    ui.label(t.courbe);
+                    let mut courbe = p.curve as i64;
+                    let texte = labels
+                        .get(p.curve)
+                        .cloned()
+                        .unwrap_or_else(|| format!("{}", p.curve + 1));
+                    ComboBox::from_id_salt("pt_curve")
+                        .selected_text(texte)
+                        .show_ui(ui, |ui| {
+                            for (k, l) in labels.iter().enumerate() {
+                                ui.selectable_value(&mut courbe, k as i64, l);
+                            }
+                        });
+                    if courbe >= 0 && courbe as usize != p.curve {
+                        let c = courbe as usize;
+                        if compte.get(c).copied().unwrap_or(0) >= annot::MAX_POINTS_PAR_COURBE {
+                            limite = true;
+                        } else {
+                            p.curve = c;
+                            maj = true;
+                        }
+                    }
+                });
+                if limite {
+                    ui.small(RichText::new(t.pt_max).color(Color32::from_rgb(180, 0, 0)));
+                }
+
+                // abscisse : constante calculée acceptée (man. p. 82)
+                ui.horizontal(|ui| {
+                    ui.label(t.pt_abscisse);
+                    let rep = ui.add(TextEdit::singleline(&mut s.abscisse).desired_width(110.0));
+                    if rep.changed() {
+                        if let Ok(v) = crate::expr::constante(&s.abscisse) {
+                            p.x = v;
+                            maj = true;
+                        }
+                    }
+                    if let Err(e) = crate::expr::constante(&s.abscisse) {
+                        ui.small(RichText::new("⚠").color(Color32::from_rgb(180, 0, 0)))
+                            .on_hover_text(e);
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label(t.pt_nom);
+                    maj |= ui
+                        .add(
+                            TextEdit::singleline(&mut s.nom)
+                                .desired_width(72.0)
+                                .char_limit(3),
+                        )
+                        .changed();
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label(t.pt_police);
+                    ComboBox::from_id_salt("pt_font")
+                        .selected_text(libelle_police(t, s.police.famille))
+                        .show_ui(ui, |ui| {
+                            for f in [
+                                annot::PoliceFamille::Serif,
+                                annot::PoliceFamille::Sans,
+                                annot::PoliceFamille::Mono,
+                            ] {
+                                maj |= ui
+                                    .selectable_value(
+                                        &mut s.police.famille,
+                                        f,
+                                        libelle_police(t, f),
+                                    )
+                                    .changed();
+                            }
+                        });
+                    ui.label(t.sch_taille);
+                    maj |= ui
+                        .add(
+                            DragValue::new(&mut s.police.taille)
+                                .range(1.0..=12.0)
+                                .speed(0.1)
+                                .suffix(" mm"),
+                        )
+                        .changed();
+                });
+                ui.horizontal(|ui| {
+                    maj |= ui.checkbox(&mut s.police.gras, t.sch_gras).changed();
+                    maj |= ui
+                        .checkbox(&mut s.police.italique, t.sch_italique)
+                        .changed();
+                    ui.label(t.pt_couleur_nom);
+                    let mut c = Color32::from_rgb(
+                        s.police.couleur[0],
+                        s.police.couleur[1],
+                        s.police.couleur[2],
+                    );
+                    if ui.color_edit_button_srgba(&mut c).changed() {
+                        s.police.couleur = [c.r(), c.g(), c.b()];
+                        maj = true;
+                    }
+                });
+
+                ui.label(t.pt_position);
+                const GRILLE: [[annot::PositionNom; 3]; 3] = [
+                    [
+                        annot::PositionNom::HautGauche,
+                        annot::PositionNom::Haut,
+                        annot::PositionNom::HautDroite,
+                    ],
+                    [
+                        annot::PositionNom::Gauche,
+                        annot::PositionNom::Centre,
+                        annot::PositionNom::Droite,
+                    ],
+                    [
+                        annot::PositionNom::BasGauche,
+                        annot::PositionNom::Bas,
+                        annot::PositionNom::BasDroite,
+                    ],
+                ];
+                const SYMBOLES: [[&str; 3]; 3] =
+                    [["↖", "↑", "↗"], ["←", "·", "→"], ["↙", "↓", "↘"]];
+                for (ligne, symboles) in GRILLE.iter().zip(SYMBOLES.iter()) {
+                    ui.horizontal(|ui| {
+                        for (pos, sym) in ligne.iter().zip(symboles.iter()) {
+                            if ui
+                                .add(
+                                    egui::Button::new(*sym)
+                                        .min_size(Vec2::splat(26.0))
+                                        .selected(s.position == *pos),
+                                )
+                                .on_hover_text(libelle_position(t, *pos))
+                                .clicked()
+                            {
+                                s.position = *pos;
+                                maj = true;
+                            }
+                        }
+                    });
+                }
+                ui.small(libelle_position(t, s.position));
+
+                ui.label(t.pt_couleur_traits);
+                for range in [0..8, 8..16] {
+                    ui.horizontal(|ui| {
+                        for c in &annot::PALETTE_POINT[range] {
+                            let col = Color32::from_rgb(c[0], c[1], c[2]);
+                            let (rect, rep) =
+                                ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                            ui.painter().rect_filled(rect, 2.0, col);
+                            if s.couleur == *c {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    2.0,
+                                    Stroke::new(2.0_f32, Color32::WHITE),
+                                );
+                                ui.painter().rect_stroke(
+                                    rect.expand(1.0),
+                                    2.0,
+                                    Stroke::new(1.0_f32, Color32::BLACK),
+                                );
+                            }
+                            if rep.clicked() {
+                                s.couleur = *c;
+                                maj = true;
+                            }
+                        }
+                    });
+                }
+
+                maj |= ui.checkbox(&mut s.cote, t.pt_cote).changed();
+                maj |= ui.checkbox(&mut s.tangente, t.pt_tangente).changed();
+                maj |= ui.checkbox(&mut s.normale, t.pt_normale).changed();
+                maj |= ui.checkbox(&mut s.double_fleche, t.pt_fleche).changed();
+
+                if let Some((ux, uy)) = annot::point_value(&self.curves, p) {
+                    ui.separator();
+                    ui.small(format!("({ux:.4} ; {uy:.4})"));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(t.pt_fermer).clicked() {
+                        fermer = true;
+                    }
+                });
+                if maj {
+                    self.dirty = true;
+                }
+            });
+        if fermer {
+            ouverte = false;
+        }
+        if !ouverte {
+            self.point_edit = None;
+        }
     }
 
     fn fenetre_point_schema(&mut self, ctx: &egui::Context) {
@@ -5027,6 +5312,116 @@ impl SqApp {
                         col,
                     );
                 }
+                AnnotDraw::PointParticulier {
+                    couleur,
+                    cotes,
+                    tangente,
+                    normale,
+                    fleche,
+                    nom,
+                    ..
+                } => {
+                    let col = Color32::from_rgb(couleur[0], couleur[1], couleur[2]);
+                    for seg in cotes {
+                        for sh in egui::Shape::dashed_line(
+                            &[to_px((seg.x0, seg.y0)), to_px((seg.x1, seg.y1))],
+                            Stroke::new((annot::COTE_EPAISSEUR as f32 * ppm).clamp(1.0, 4.0), col),
+                            (1.8 * ppm).max(2.0),
+                            (1.2 * ppm).max(1.5),
+                        ) {
+                            painter.add(sh);
+                        }
+                    }
+                    for seg in tangente.iter().chain(normale.iter()) {
+                        painter.line_segment(
+                            [to_px((seg.x0, seg.y0)), to_px((seg.x1, seg.y1))],
+                            Stroke::new(
+                                (annot::TANGENTE_EPAISSEUR as f32 * ppm).clamp(0.7, 4.0),
+                                col,
+                            ),
+                        );
+                    }
+                    if let Some(fl) = fleche {
+                        let (dx, dy) = (fl.x1 - fl.x0, fl.y1 - fl.y0);
+                        let len = (dx * dx + dy * dy).sqrt();
+                        if len > 1e-9 {
+                            let (ux, uy) = (dx / len, dy / len);
+                            let a = (fl.x0 + ux * fl.tete, fl.y0 + uy * fl.tete);
+                            let b = (fl.x1 - ux * fl.tete, fl.y1 - uy * fl.tete);
+                            for sh in egui::Shape::dashed_line(
+                                &[to_px(a), to_px(b)],
+                                Stroke::new(
+                                    (annot::FLECHE_EPAISSEUR as f32 * ppm).clamp(1.0, 5.0),
+                                    col,
+                                ),
+                                (2.2 * ppm).max(3.0),
+                                (1.4 * ppm).max(2.0),
+                            ) {
+                                painter.add(sh);
+                            }
+                            let ang = 25.0f32.to_radians();
+                            for (bx, by, vx, vy) in [
+                                (fl.x0, fl.y0, ux as f32, uy as f32),
+                                (fl.x1, fl.y1, -ux as f32, -uy as f32),
+                            ] {
+                                for sg in [1.0f32, -1.0] {
+                                    let (c, sn) = (ang.cos(), ang.sin() * sg);
+                                    let rx = vx * c - vy * sn;
+                                    let ry = vx * sn + vy * c;
+                                    painter.line_segment(
+                                        [
+                                            to_px((bx, by)),
+                                            to_px((
+                                                bx + rx as f64 * fl.tete,
+                                                by + ry as f64 * fl.tete,
+                                            )),
+                                        ],
+                                        Stroke::new(
+                                            (annot::FLECHE_EPAISSEUR as f32 * ppm).clamp(1.0, 5.0),
+                                            col,
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if let Some(txt) = nom {
+                        let size = (txt.taille as f32 * ppm).max(4.0);
+                        let font = match txt.famille {
+                            annot::PoliceFamille::Mono => FontId::monospace(size),
+                            _ => FontId::proportional(size),
+                        };
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(
+                            &txt.txt,
+                            0.0,
+                            egui::TextFormat {
+                                font_id: font,
+                                color: Color32::from_rgb(
+                                    txt.couleur[0],
+                                    txt.couleur[1],
+                                    txt.couleur[2],
+                                ),
+                                italics: txt.italique,
+                                ..Default::default()
+                            },
+                        );
+                        let galley = painter.layout_job(job);
+                        let mut pos = to_px(txt.mm);
+                        pos.x -= match txt.ancre {
+                            annot::Ancre::Start => 0.0,
+                            annot::Ancre::Middle => galley.size().x / 2.0,
+                            annot::Ancre::End => galley.size().x,
+                        };
+                        pos.y -= 0.8 * size;
+                        let color =
+                            Color32::from_rgb(txt.couleur[0], txt.couleur[1], txt.couleur[2]);
+                        painter.galley(pos, galley.clone(), color);
+                        if txt.gras {
+                            painter.galley(pos + Vec2::new(1.0, 0.0), galley, color);
+                        }
+                    }
+                }
                 AnnotDraw::Integrale { .. } => {}
             }
         }
@@ -5215,6 +5610,30 @@ const DUREE_TRANCHE: Duration = Duration::from_millis(25);
 
 const PAS_MM_F32: f32 = 5.0;
 
+/// Libellé d'une position du nom de point (man. p. 82).
+fn libelle_position(t: &i18n::T, p: annot::PositionNom) -> &'static str {
+    match p {
+        annot::PositionNom::HautGauche => t.pt_pos_hg,
+        annot::PositionNom::Haut => t.pt_pos_h,
+        annot::PositionNom::HautDroite => t.pt_pos_hd,
+        annot::PositionNom::Gauche => t.pt_pos_g,
+        annot::PositionNom::Centre => t.pt_pos_c,
+        annot::PositionNom::Droite => t.pt_pos_d,
+        annot::PositionNom::BasGauche => t.pt_pos_bg,
+        annot::PositionNom::Bas => t.pt_pos_b,
+        annot::PositionNom::BasDroite => t.pt_pos_bd,
+    }
+}
+
+/// Libellé d'une famille de police du nom de point.
+fn libelle_police(t: &i18n::T, f: annot::PoliceFamille) -> &'static str {
+    match f {
+        annot::PoliceFamille::Serif => t.pt_police_serif,
+        annot::PoliceFamille::Sans => t.pt_police_sans,
+        annot::PoliceFamille::Mono => t.pt_police_mono,
+    }
+}
+
 fn fmt_label(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 {
         format!("{}", v.round() as i64)
@@ -5283,6 +5702,7 @@ impl eframe::App for SqApp {
         self.fenetre_arbre(ctx);
         self.fenetre_simulation(ctx);
         self.fenetre_calculs(ctx);
+        self.fenetre_point(ctx);
         self.fenetre_point_schema(ctx);
         self.fenetre_bezier(ctx);
         self.fenetre_schema_objet(ctx);

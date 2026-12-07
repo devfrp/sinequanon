@@ -100,12 +100,22 @@ mod tests {
 
     #[test]
     fn aller_retour_json() {
+        let mut pt = crate::annot::PointAnnot::particulier(0, 2.0);
+        {
+            let st = pt.style.as_mut().unwrap();
+            st.abscisse = "pi/2".into();
+            st.nom = "A".into();
+            st.position = crate::annot::PositionNom::BasDroite;
+            st.tangente = true;
+            st.normale = true;
+            st.couleur = [128, 0, 0];
+        }
         let s = Session {
             version: 1,
             page: Page::default(),
             curves: vec![Curve::fonction("sin(x)", [0, 0, 204])],
             lang: Lang::Fr,
-            points: vec![crate::annot::PointAnnot { curve: 0, x: 1.0 }],
+            points: vec![crate::annot::PointAnnot::simple(0, 1.0), pt],
             tangentes: vec![],
             integrales: vec![crate::annot::IntegraleAnnot {
                 curve: 0,

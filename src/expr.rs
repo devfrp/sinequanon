@@ -63,6 +63,21 @@ pub fn parse(src: &str) -> Result<Node, String> {
     parse_with(src, &[])
 }
 
+/// Valeur numérique d'une expression constante (« 3/4 », « pi/2 »,
+/// « sqrt(2) ») : aucune variable n'est tolérée. Sert notamment aux
+/// abscisses calculées des points particuliers (man. p. 82).
+pub fn constante(src: &str) -> Result<f64, String> {
+    let n = parse(src)?;
+    n.validate_vars(&[])?;
+    let mut unknown = Vec::new();
+    let v = n.eval(&VarSet::default(), &mut unknown);
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(format!("valeur non finie : {src}"))
+    }
+}
+
 /// Analyse une expression en résolvant les références `f1`..`f10` sur
 /// `env` (man. p. 18). Une définition n'est analysée qu'avec les
 /// fonctions qui la précèdent : une fonction ne peut donc se référencer
@@ -786,6 +801,15 @@ mod tests {
         assert!((ev("abs(-3)", 0.0) - 3.0).abs() < 1e-12);
         assert!((ev("max(2,5)", 0.0) - 5.0).abs() < 1e-12);
         assert!((ev("mod(7,3)", 0.0) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn constante_pour_abscisses_calculees() {
+        assert!((constante("pi/2").unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        assert!((constante("sqrt(2)").unwrap() - 2f64.sqrt()).abs() < 1e-12);
+        assert!((constante("3*pi/4").unwrap() - 3.0 * std::f64::consts::FRAC_PI_4).abs() < 1e-12);
+        assert!(constante("x+1").is_err());
+        assert!(constante("f1(2)").is_err());
     }
 
     #[test]

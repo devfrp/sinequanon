@@ -300,6 +300,24 @@ the original.
 | Not ported | decimal comma (the point remains mandatory, the comma separates arguments) |
 
 
+## v1.10 status — particular points on a curve (man. p. 82-83)
+
+Up to 10 particular points per function or parametric curve, with a
+name, font, position, colour, dimension lines, tangent, normal and
+tangent double arrow.
+
+| Included | Details |
+|---|---|
+| Point | abscissa (or parameter t) as a number or a **calculated constant** (`pi/2`, `sqrt(2)`); up to 10 points per curve (button disabled and curve change refused beyond that) |
+| Name | at most 3 characters, one of 8 positions around the point + centre (name hidden); default top right; Times / Arial / Courier font (generic families, approximation of the Windows fonts), size in mm, bold, italic, **own colour** |
+| Strokes | colour chosen from the dialogue's **16 colours**; **dimension lines** dashed to both axes (ticked by default), **tangent** and **normal** drawn across the whole page (normal perpendicular in mathematical coordinates, hence visually wrong in a non-orthonormal frame, as in the manual), **tangent double arrow** dashed with solid heads (20 mm, for extrema) |
+| Compatibility | old `--point` points and earlier sessions keep their marker and coordinates (no `style` field); new points draw no marker |
+| CLI | `--point-options C:x:name:position:colour:options` (position top-left…bottom-right, colour RRGGBB, options cote+tangente+normale+fleche); `--session` now also reloads points, tangents and integrals |
+| Interface | "Point characteristics" window: curve, calculated abscissa, name, font, 3×3 position grid, 16 colours, 4 checkboxes; session saved with the abscissa expression |
+| Tests | 228 tests, including dimension lines/tangent/normal in a non-orthonormal frame, double arrow, 3-character name and positions, compatible serialisation, SVG and PNG |
+| Not ported | installed Windows fonts (three generic families), decimal comma |
+
+
 ## v1.8 status — expression engine: the manual's full syntax (p. 16-19)
 
 Function entry now follows the complete syntax described in the manual:
@@ -434,6 +452,10 @@ The simulations module (manual p. 65–74) is ported: 7 models,
   (`fK` alone = `fK(x)`), earlier-function restriction, composition
   `f1of2` / `f1°f2` / `f1(f2(x))`, argument substitution, numbering
   shown in the list and selectors (man. p. 18)
+- ✅ v1.10 — particular points on a curve: name (3 chars) and font,
+  8 positions around the point (centre = hidden name), 16 colours,
+  dashed dimension lines to the axes, tangent, normal, tangent double
+  arrow, calculated abscissa, 10 points per curve (man. p. 82-83)
 
 ## Credits and license
 

@@ -30,7 +30,7 @@ mod tabval;
 mod tex;
 
 use crate::render::CurvePolys;
-use annot::{IntegraleAnnot, PointAnnot, TangenteAnnot};
+use annot::{IntegraleAnnot, PointAnnot, PositionNom, StylePoint, TangenteAnnot};
 use curve::{apply_style, fonction_defs, Curve, CurveKind, PosP, PALETTE};
 use eframe::egui;
 use grid::Page;
@@ -59,6 +59,10 @@ OPTIONS D'EXPORT
       --fam-x EXPR            Abscisse d'affichage de p (défaut : 1)
       --fam-pos POS           Position des valeurs : dessus|sur|dessous
       --point C:x             Point sur la courbe C à l'abscisse x
+                              (x peut être une constante calculée : pi/2)
+      --point-options SPEC    Point particulier : C:x:nom:position:couleur:options
+                              (position haut-gauche…bas-droite ; couleur RRGGBB ;
+                              options cote+tangente+normale+fleche, vide = cote)
       --tangente C:x          Tangente à la courbe C en x (fonctions)
       --aire C:a:b            Intégrale hachurée de C entre a et b
       --svg FICHIER           Sortie SVG (défaut : sinequanon.svg)
@@ -79,6 +83,7 @@ EXEMPLES
   sinequanon export -p \"2+cos(theta)\" --png courbe.png
   sinequanon export -c \"cos(t);sin(t)/2\" --t-min -6.28 --t-max 6.28
   sinequanon export -f \"x^2\" --aire 0:1:2 --tangente 0:2 --point 0:1
+  sinequanon export -f \"x^2-2\" --point-options 0:1:A:bas-droite:000000:cote+tangente+normale
 ";
 
 fn main() -> Result<(), String> {
@@ -152,8 +157,14 @@ struct Opts {
     /// position des étiquettes : dessus / sur la courbe / dessous
     fam_pos: PosP,
     points: Vec<(usize, f64)>,
+    /// points particuliers complets (v1.10)
+    points_style: Vec<PointAnnot>,
     tangentes: Vec<(usize, f64)>,
     aires: Vec<(usize, f64, f64)>,
+    /// annotations chargées d'une session JSON
+    session_points: Vec<PointAnnot>,
+    session_tangentes: Vec<TangenteAnnot>,
+    session_integrales: Vec<IntegraleAnnot>,
     svg: Option<String>,
     png: Option<String>,
     bmp: Option<String>,
@@ -206,8 +217,12 @@ impl Default for Opts {
             fam_x_etiq: "1".into(),
             fam_pos: PosP::default(),
             points: Vec::new(),
+            points_style: Vec::new(),
             tangentes: Vec::new(),
             aires: Vec::new(),
+            session_points: Vec::new(),
+            session_tangentes: Vec::new(),
+            session_integrales: Vec::new(),
             svg: None,
             png: None,
             bmp: None,
@@ -259,6 +274,88 @@ fn courbe_ab(v: &str, option: &str) -> Result<(usize, f64, f64), String> {
     Ok((c, nb(a.trim(), option)?, nb(b.trim(), option)?))
 }
 
+/// Analyse « C:x:nom:position:couleur:options » (--point-options).
+/// Position : haut-gauche…bas-droite (ou hg…bd) ; couleur RRGGBB ;
+/// options séparées par + ou , (cote, tangente, normale, fleche) ;
+/// options vides = cote seule (défaut du manuel).
+fn point_options(v: &str, option: &str) -> Result<PointAnnot, String> {
+    let parts: Vec<&str> = v.split(':').collect();
+    if parts.len() != 6 {
+        return Err(format!(
+            "{option} attend « C:x:nom:position:couleur:options », reçu « {v} »"
+        ));
+    }
+    let courbe = parts[0]
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("{option} : « {} » n'est pas un indice de courbe", parts[0]))?;
+    let x = nb(parts[1].trim(), option)?;
+    let nom = parts[2].trim();
+    if nom.chars().count() > 3 {
+        return Err(format!("{option} : le nom « {nom} » dépasse 3 caractères"));
+    }
+    let pos_txt = parts[3].trim().to_lowercase().replace('_', "-");
+    let position = match pos_txt.as_str() {
+        "" | "haut-droite" | "hd" | "top-right" => PositionNom::HautDroite,
+        "haut-gauche" | "hg" | "top-left" => PositionNom::HautGauche,
+        "haut" | "h" | "top" => PositionNom::Haut,
+        "gauche" | "g" | "left" => PositionNom::Gauche,
+        "centre" | "center" | "c" => PositionNom::Centre,
+        "droite" | "d" | "right" => PositionNom::Droite,
+        "bas-gauche" | "bg" | "bottom-left" => PositionNom::BasGauche,
+        "bas" | "b" | "bottom" => PositionNom::Bas,
+        "bas-droite" | "bd" | "bottom-right" => PositionNom::BasDroite,
+        autre => {
+            return Err(format!(
+                "{option} : position « {autre} » inconnue (haut-gauche…bas-droite)"
+            ));
+        }
+    };
+    let coul = parts[4].trim();
+    let couleur = if coul.is_empty() {
+        [0, 0, 0]
+    } else {
+        let h = coul.trim_start_matches('#');
+        let octet = |i: usize| {
+            u8::from_str_radix(h.get(i..i + 2).unwrap_or(""), 16)
+                .map_err(|_| format!("{option} : couleur « {coul} » invalide (RRGGBB)"))
+        };
+        [octet(0)?, octet(2)?, octet(4)?]
+    };
+    let flags = parts[5].trim();
+    let mut style = StylePoint {
+        abscisse: parts[1].trim().to_string(),
+        nom: nom.to_string(),
+        position,
+        couleur,
+        cote: flags.is_empty(),
+        ..Default::default()
+    };
+    if !flags.is_empty() && !matches!(flags.to_lowercase().as_str(), "aucun" | "none" | "-") {
+        for f in flags.split(['+', ',', ';', ' ']) {
+            match f.trim().to_lowercase().as_str() {
+                "" => {}
+                "cote" | "cotes" => style.cote = true,
+                "tangente" | "t" => style.tangente = true,
+                "normale" | "n" => style.normale = true,
+                "fleche" | "flèche" | "double-fleche" | "double-flèche" | "f" => {
+                    style.double_fleche = true
+                }
+                autre => {
+                    return Err(format!(
+                        "{option} : option « {autre} » inconnue (cote, tangente, normale, fleche)"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(PointAnnot {
+        curve: courbe,
+        x,
+        style: Some(style),
+    })
+}
+
 fn valeur(args: &[String], i: &mut usize, option: &str) -> Result<String, String> {
     *i += 1;
     args.get(*i)
@@ -266,9 +363,14 @@ fn valeur(args: &[String], i: &mut usize, option: &str) -> Result<String, String
         .ok_or_else(|| format!("valeur manquante après {option}"))
 }
 
+/// Nombre ou constante calculée (« pi/2 », « sqrt(2) », « 3*pi/4 »).
 fn nb(v: &str, option: &str) -> Result<f64, String> {
-    v.parse::<f64>()
-        .map_err(|_| format!("« {v} » n'est pas un nombre (option {option})"))
+    let t = v.trim();
+    if let Ok(x) = t.parse::<f64>() {
+        return Ok(x);
+    }
+    crate::expr::constante(t)
+        .map_err(|e| format!("« {v} » n'est pas un nombre (option {option}) : {e}"))
 }
 
 fn exporter(args: &[String]) -> Result<(), String> {
@@ -304,6 +406,9 @@ fn exporter(args: &[String]) -> Result<(), String> {
                 };
             }
             "--point" => o.points.push(courbe_x(&valeur(args, &mut i, a)?, a)?),
+            "--point-options" => o
+                .points_style
+                .push(point_options(&valeur(args, &mut i, a)?, a)?),
             "--tangente" => o.tangentes.push(courbe_x(&valeur(args, &mut i, a)?, a)?),
             "--aire" => o.aires.push(courbe_ab(&valeur(args, &mut i, a)?, a)?),
             "--lang" => {
@@ -319,8 +424,12 @@ fn exporter(args: &[String]) -> Result<(), String> {
                 let s: session::Session = serde_json::from_str(&txt)
                     .map_err(|e| format!("session {chemin} invalide : {e}"))?;
                 o.page = s.page;
-                // les courbes de la session sont reprises telles quelles
+                // les courbes et annotations de la session sont reprises
+                // telles quelles (v1.10 : points particuliers compris)
                 o.session_curves = s.curves;
+                o.session_points = s.points;
+                o.session_tangentes = s.tangentes;
+                o.session_integrales = s.integrales;
                 o.serie1 = s.stats;
                 o.boites = s.boites;
                 o.suites = s.suites;
@@ -440,21 +549,33 @@ fn exporter(args: &[String]) -> Result<(), String> {
         data
     };
 
-    let points = o
-        .points
-        .iter()
-        .map(|&(curve, x)| PointAnnot { curve, x })
-        .collect::<Vec<_>>();
-    let tangentes = o
-        .tangentes
-        .iter()
-        .map(|&(curve, x)| TangenteAnnot { curve, x })
-        .collect::<Vec<_>>();
-    let integrales = o
-        .aires
-        .iter()
-        .map(|&(curve, a, b)| IntegraleAnnot { curve, a, b })
-        .collect::<Vec<_>>();
+    let mut points = o.session_points;
+    points.extend(
+        o.points
+            .iter()
+            .map(|&(curve, x)| PointAnnot::simple(curve, x)),
+    );
+    points.extend(o.points_style.iter().cloned());
+    for i in 0..curves.len() {
+        if annot::points_sur_courbe(&points, i) > annot::MAX_POINTS_PAR_COURBE {
+            return Err(format!(
+                "trop de points sur la courbe {i} : {} au maximum par courbe",
+                annot::MAX_POINTS_PAR_COURBE
+            ));
+        }
+    }
+    let mut tangentes = o.session_tangentes;
+    tangentes.extend(
+        o.tangentes
+            .iter()
+            .map(|&(curve, x)| TangenteAnnot { curve, x }),
+    );
+    let mut integrales = o.session_integrales;
+    integrales.extend(
+        o.aires
+            .iter()
+            .map(|&(curve, a, b)| IntegraleAnnot { curve, a, b }),
+    );
     let annots = annot::draw_list(&o.page, &curves, &points, &tangentes, &integrales);
 
     if let Some(svg) = &o.svg {

@@ -358,6 +358,24 @@ et les composer entre elles, comme dans l'original.
 | Non porté | séparateur décimal virgule (le point reste obligatoire, la virgule sépare les arguments) |
 
 
+## État v1.10 — points particuliers sur une courbe (man. p. 82-83)
+
+Jusqu'à 10 points particuliers par courbe de fonction ou paramétrée,
+avec nom, police, position, couleur, cotes, tangente, normale et double
+flèche tangente.
+
+| Inclus | Détail |
+|---|---|
+| Point | abscisse (ou paramètre t) numérique ou **constante calculée** (`pi/2`, `sqrt(2)`) ; jusqu'à 10 points par courbe (bouton désactivé et changement de courbe refusé au-delà) |
+| Nom | 3 caractères au plus, position parmi 8 autour du point + centre (nom masqué) ; défaut en haut à droite ; police Times / Arial / Courier (familles génériques, approximation des polices Windows), taille en mm, gras, italique, **couleur propre** |
+| Traits | couleur choisie parmi les **16 couleurs** du dialogue ; **lignes de cote** en tirets jusqu'aux deux axes (cochées par défaut), **tangente** et **normale** tracées sur toute la page (normale perpendiculaire en coordonnées mathématiques, donc fausse visuellement en repère non orthonormé, comme le manuel), **double flèche tangente** en tirets à pointes pleines (20 mm, pour les extrema) |
+| Compatibilité | les anciens points `--point` et des sessions antérieures gardent leur marqueur et leurs coordonnées (champ `style` absent) ; les nouveaux points n'affichent pas de marqueur |
+| CLI | `--point-options C:x:nom:position:couleur:options` (position haut-gauche…bas-droite, couleur RRGGBB, options cote+tangente+normale+fleche) ; `--session` recharge désormais aussi points, tangentes et intégrales |
+| Interface | fenêtre « Caractéristiques du point » : courbe, abscisse calculée, nom, police, grille 3×3 de position, 16 couleurs, 4 cases ; session auto-sauvegardée avec l'expression d'abscisse |
+| Tests | 228 tests, dont cotes/tangente/normale en repère non orthonormé, double flèche, nom 3 caractères et positions, sérialisation compatible, SVG et PNG |
+| Non porté | polices Windows installées (trois familles génériques), séparateur décimal virgule |
+
+
 ## État v1.8 — moteur d'expressions : syntaxe complète du manuel (p. 16-19)
 
 La saisie des fonctions suit désormais la syntaxe complète décrite par le
@@ -437,6 +455,10 @@ l'intervalle de définition.
   (fK seul = fK(x)), restriction aux fonctions antérieures, composition
   f1of2 / f1°f2 / f1(f2(x)), substitution de l'argument, numérotation
   affichée dans la liste et les sélecteurs (man. p. 18)
+- ✅ v1.10 — points particuliers sur une courbe : nom (3 car.) et police,
+  8 positions autour du point (centre = nom masqué), 16 couleurs, cotes
+  en tirets vers les axes, tangente, normale, double flèche tangente,
+  abscisse calculée, 10 points par courbe (man. p. 82-83)
 
 ## Crédits et licence
 
